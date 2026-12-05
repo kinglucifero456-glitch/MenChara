@@ -66,6 +66,24 @@ L’aperçu du profil peut afficher le logo original via son URL tant que le reg
 5. Le workflow installe les versions Expo compatibles, prépare les médias, lance TypeScript, les tests métier et Gradle, puis publie **MenChara-debug-apk** dans **Artifacts** sur la page de l’exécution. Aucun APK n’est annoncé avant que cette exécution réussisse.
 6. Télécharge l’artefact ZIP, extrais `app-debug.apk`, transfère-le sur ton téléphone. Autorise l’installation depuis cette source lorsque Android le demande. Le debug est installable pour test, pas une release de production.
 
+### Correction de l’échec « Setup Android SDK »
+
+Les captures montrent un échec **avant l’installation des dépendances et avant Gradle** :
+
+- `Failed to find package 'tools'` : Google ne distribue plus ce paquet historique, demandé par l’ancienne action SDK.
+- `Failed to find package 'platforms;android-35 build-tools;35.0.0'` : les deux identifiants ont été transmis comme un seul paquet invalide, avec un retour à la ligne dans la configuration.
+
+Le workflow utilise désormais `android-actions/setup-android@v4` avec `packages: 'platform-tools'` sur une seule ligne. Les licences sont acceptées, sans afficher leur texte intégral. Gradle peut installer les plateformes et build-tools correspondant au projet Expo généré ; aucune version Android n’est imposée arbitrairement. Les actions checkout, Node, Java et Gradle ont également été mises à jour. Le Node 22 du projet est indépendant du runtime Node utilisé par les actions GitHub ; les avertissements de dépréciation visibles n’étaient pas la cause de cet échec SDK.
+
+**Pour appliquer la correction :**
+
+1. Synchronise les changements OnSpace vers GitHub, puis ouvre `.github/workflows/build-apk.yml` sur `main` et vérifie la présence de `setup-android@v4` et `packages: 'platform-tools'`.
+2. Ouvre **Actions → Build MenChara APK → Run workflow**, sélectionne **main**, puis lance une **nouvelle exécution**. Ne choisis pas **Re-run jobs** sur une ancienne exécution : elle réutilise l’ancienne révision du workflow.
+3. Si tous les médias originaux ne sont pas encore présents, décoche **Exiger tous les médias originaux** uniquement pour un APK de test partiel. Le mode strict reste activé par défaut et sur les push ; un média manquant est un échec distinct, pas un problème SDK.
+4. Vérifie que **Setup Android SDK** réussit. Si une autre étape échoue, ouvre cette étape et conserve sa première erreur avec les lignes autour ; les avertissements du résumé ne suffisent pas à diagnostiquer un nouvel échec.
+
+Cette correction cible les erreurs SDK montrées dans les captures. Aucune nouvelle exécution GitHub ni compilation APK n’a pu être effectuée depuis cet environnement d’édition ; la réussite complète reste à vérifier dans les nouveaux logs.
+
 ### Release signée
 
 Crée une clé localement, hors du dépôt :
