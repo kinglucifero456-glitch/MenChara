@@ -23,10 +23,13 @@
     "plugins": [
       "expo-router",
       [
-        "expo-splash-screen",
-        {
-          "backgroundColor": "#101011"
-        }
+  "expo-splash-screen",
+  {
+    "backgroundColor": "#101011",
+    "image": "./assets/media/mencharajpg.jpg",
+    "imageWidth": 200,
+    "resizeMode": "contain"
+  }
       ],
       "expo-web-browser",
       "expo-notifications"
