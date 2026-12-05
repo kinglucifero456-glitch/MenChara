@@ -24,7 +24,7 @@ try { await access(logo); } catch {
     console.warn(`Logo officiel non téléchargé (${logoDownloadError}). Ajoutez assets/media/mencharajpg.jpg pour ne plus dépendre du réseau au build.`);
   }
 }
-const required = ['menreps1.mp4', 'menhalf2.mp4', ...Array.from({ length: 9 }, (_, i) => `enchainement${i + 1}.mp4`), 'mengym.mp4', 'face1.mp4', 'face2.mp4', 'face3.mp4', 'dentbanane.mp4', 'chevelure.mp4', 'eyebrows.mp4', 'lip.mp4', 'mancharavid.mp4', 'manchara.mp3', 'regime1.webp', 'regime2.webp', ...Array.from({ length: 5 }, (_, i) => `menstandard${i + 1}.webp`), 'mencharajpg.jpg'];
+const required = ['menreps1.mp4', 'menhalf2.mp4', ...Array.from({ length: 9 }, (_, i) => `enchainement${i + 1}.mp4`), 'mengym.mp4', 'face1.mp4', 'face2.mp4', 'face3.mp4', 'dentbanane.mp4', 'chevelure.mp4', 'eyebrows.webp', 'lip.webp', 'mancharavid.mp4', 'manchara.mp3', 'regime1.webp', 'regime2.webp', ...Array.from({ length: 5 }, (_, i) => `menstandard${i + 1}.webp`), 'mencharajpg.jpg'];
 const present = [];
 const missing = [];
 const invalid = [];
