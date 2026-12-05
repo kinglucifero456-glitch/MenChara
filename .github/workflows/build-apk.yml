@@ -1,7 +1,5 @@
-
 name: Build MenChara APK
 run-name: MenChara APK · ${{ github.ref_name }} · ${{ github.run_number }}
-
 on:
   workflow_dispatch:
     inputs:
@@ -13,7 +11,6 @@ on:
         description: 'Utiliser la signature de production (secrets requis)'
         type: boolean
         default: false
-
   push:
     branches: [main]
     paths:
@@ -29,96 +26,74 @@ on:
       - 'scripts/**'
       - 'app.json'
       - '.github/workflows/build-apk.yml'
-
 permissions:
   contents: read
-
 concurrency:
   group: menchara-apk-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-
     defaults:
       run:
         shell: bash
-
     env:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       SIGNED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
-
     steps:
       - name: Récupérer le code et les vrais fichiers LFS
         uses: actions/checkout@v6
         with:
           lfs: true
           persist-credentials: false
-
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
           package-manager-cache: false
-
       - name: Préparer le projet de build isolé
         working-directory: ${{ github.workspace }}
         run: |
           node scripts/prepare-android-build.mjs "$RUNNER_TEMP/menchara-android-build" 2>&1 | tee "$RUNNER_TEMP/menchara-build-setup.log"
-
       - name: Fixer npm et vérifier les scripts
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           npm install --global npm@10.9.2 --no-audit --no-fund 2>&1 | tee diagnostics/00-npm-toolchain.log
           for script in scripts/*.mjs; do node --check "$script"; done
-          {
-            echo "Commit: $GITHUB_SHA"
-            node --version
-            npm --version
-          } | tee diagnostics/environment.txt
-
+          { echo "Commit: $GITHUB_SHA"; node --version; npm --version; } | tee diagnostics/environment.txt
       - name: Restaurer le verrou initial si non versionné
         if: ${{ hashFiles('build/android-dependencies.lock.json') == '' }}
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/menchara-android-build/package-lock.json
           key: menchara-npm10-v1-${{ runner.os }}-${{ hashFiles('build/android-profile.json') }}
-
       - name: Installer uniquement le profil Android depuis son verrou
         working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          node scripts/install-android-dependencies.mjs 2>&1 | tee diagnostics/01-dependencies.log
-
+        run: node scripts/install-android-dependencies.mjs 2>&1 | tee diagnostics/01-dependencies.log
       - name: Contrôler les imports et la compatibilité Expo
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           node scripts/audit-android-build.mjs 2>&1 | tee diagnostics/02-imports.log
           npx --no-install expo install --check 2>&1 | tee diagnostics/03-expo-compatibility.log
-
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
-
       - name: Installer les outils Android du profil SDK 53
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" 2>&1 | tee diagnostics/04-android-sdk.log
           java -version 2>&1 | tee -a diagnostics/environment.txt
-
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-
       - name: Vérifier les médias sans les remplacer
         working-directory: ${{ runner.temp }}/menchara-android-build
         env:
@@ -128,32 +103,105 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-
           ARGS=(--probe)
-          if [ "$STRICT" = "true" ]; then
-            ARGS+=(--strict)
-          fi
-
+          if [ "$STRICT" = "true" ]; then ARGS+=(--strict); fi
           node scripts/prepare-media.mjs "${ARGS[@]}" 2>&1 | tee diagnostics/05-media.log
-
       - name: Valider TypeScript et les règles métier
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           npx --no-install tsc --noEmit 2>&1 | tee diagnostics/06-typescript.log
           npx --no-install tsx scripts/test-core.ts 2>&1 | tee diagnostics/07-core-tests.log
-
       - name: Vérifier le bundle Android avant Gradle
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           npx --no-install expo config --type public --json > diagnostics/expo-config.json
           npx --no-install expo export --platform android --output-dir bundle-check 2>&1 | tee diagnostics/08-bundle.log
-
       - name: Générer le projet natif sans réinstaller les dépendances
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           npx --no-install expo prebuild --platform android --clean --no-install 2>&1 | tee diagnostics/09-prebuild.log
           chmod +x android/gradlew
           cp android/gradle/wrapper/gradle-wrapper.properties diagnostics/gradle-wrapper.properties
+      - name: Tester et configurer un miroir Maven Central
+        working-directory: ${{ runner.temp }}/menchara-android-build
+        run: |
+          set -Eeuo pipefail
+
+          MIRRORS=(
+            "https://maven-central.storage-download.googleapis.com/maven2"
+            "https://repo.huaweicloud.com/repository/maven"
+            "https://maven.aliyun.com/repository/central"
+            "https://repo1.maven.org/maven2"
+          )
+
+          ARTIFACTS=(
+            "commons-io/commons-io/2.6/commons-io-2.6.pom"
+            "commons-io/commons-io/2.6/commons-io-2.6.jar"
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.0/kotlin-stdlib-jdk8-1.8.0.pom"
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.0/kotlin-stdlib-jdk8-1.8.0.jar"
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.0/kotlin-stdlib-jdk7-1.8.0.pom"
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.0/kotlin-stdlib-jdk7-1.8.0.jar"
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.pom"
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.6.4/kotlinx-coroutines-android-1.6.4.jar"
+          )
+
+          SELECTED=""
+          : > diagnostics/12-maven-mirror-check.log
+
+          for mirror in "${MIRRORS[@]}"; do
+            echo "Vérification du miroir : $mirror" | tee -a diagnostics/12-maven-mirror-check.log
+            valid=true
+
+            for artifact in "${ARTIFACTS[@]}"; do
+              if ! curl --fail --location --silent --show-error \
+                --retry 1 --retry-delay 2 --connect-timeout 15 --max-time 45 \
+                "$mirror/$artifact" -o /dev/null 2>> diagnostics/12-maven-mirror-check.log; then
+                echo "Échec : $artifact" | tee -a diagnostics/12-maven-mirror-check.log
+                valid=false
+                break
+              fi
+            done
+
+            if [ "$valid" = "true" ]; then
+              SELECTED="$mirror"
+              break
+            fi
+          done
+
+          if [ -z "$SELECTED" ]; then
+            echo "::error::Aucun miroir Maven Central testé ne fournit tous les artefacts bloqués."
+            echo "Les journaux de vérification sont disponibles dans diagnostics/12-maven-mirror-check.log."
+            exit 1
+          fi
+
+          echo "Miroir Maven sélectionné : $SELECTED" | tee diagnostics/12-maven-mirror-selected.txt
+          echo "MENCHARA_MAVEN_MIRROR=$SELECTED" >> "$GITHUB_ENV"
+
+          cat > diagnostics/maven-mirror.init.gradle <<'GRADLE'
+          def mencharaMirror = System.getenv('MENCHARA_MAVEN_MIRROR')
+          if (mencharaMirror == null || mencharaMirror.trim().isEmpty()) {
+              throw new GradleException('MENCHARA_MAVEN_MIRROR is not configured')
+          }
+
+          gradle.beforeProject { project ->
+              project.repositories.maven {
+                  name = 'MenCharaMavenCentralMirror'
+                  url = uri(mencharaMirror)
+                  metadataSources {
+                      mavenPom()
+                      artifact()
+                  }
+              }
+              project.buildscript.repositories.maven {
+                  name = 'MenCharaBuildscriptMavenCentralMirror'
+                  url = uri(mencharaMirror)
+                  metadataSources {
+                      mavenPom()
+                      artifact()
+                  }
+              }
+          }
+          GRADLE
 
       - name: Préparer la signature de production
         working-directory: ${{ runner.temp }}/menchara-android-build
@@ -165,16 +213,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           for variable in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!variable}" ]; then
-              echo "::error::Secret de signature absent : $variable"
-              exit 1
-            fi
+            if [ -z "${!variable}" ]; then echo "::error::Secret de signature absent : $variable"; exit 1; fi
           done
-
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/menchara-release.jks"
           node scripts/configure-release.mjs
-
       - name: Compiler un APK autonome avec JavaScript intégré
         working-directory: ${{ runner.temp }}/menchara-android-build
         env:
@@ -186,6 +229,7 @@ jobs:
           set -Eeuo pipefail
 
           GRADLE_ARGS=(
+            --init-script diagnostics/maven-mirror.init.gradle
             -p android
             testReleaseUnitTest
             assembleRelease
@@ -197,11 +241,9 @@ jobs:
             '-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m'
           )
 
-          MAX_ATTEMPTS=5
-
+          MAX_ATTEMPTS=3
           for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
             echo "::group::Compilation Gradle — tentative $attempt/$MAX_ATTEMPTS"
-
             LOG="diagnostics/10-gradle-attempt-${attempt}.log"
 
             if android/gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee "$LOG"; then
@@ -214,33 +256,27 @@ jobs:
               cat "$LOG" >> diagnostics/10-gradle.log
               echo "::endgroup::"
 
-              if ! grep -Eqi '429|Too Many Requests' "$LOG"; then
-                echo "::error::Échec Gradle non lié à une limitation HTTP 429."
+              if ! grep -Eqi '429|Too Many Requests|timed out|Could not GET|UnknownHostException' "$LOG"; then
+                echo "::error::Échec Gradle non identifié comme erreur réseau temporaire."
                 exit "$status"
               fi
 
               if [ "$attempt" -eq "$MAX_ATTEMPTS" ]; then
-                echo "::error::Maven Central continue de renvoyer HTTP 429 après $MAX_ATTEMPTS tentatives."
+                echo "::error::Échec Gradle après $MAX_ATTEMPTS tentatives, malgré le miroir Maven."
                 exit "$status"
               fi
 
-              WAIT=$((30 * attempt))
-              echo "::warning::Maven Central limite les requêtes. Nouvelle tentative dans ${WAIT}s."
+              WAIT=$((20 * attempt))
+              echo "::warning::Erreur réseau Gradle. Nouvelle tentative dans ${WAIT}s."
               sleep "$WAIT"
             fi
           done
-
       - name: Vérifier le bundle, la signature et le contenu de l’APK
         working-directory: ${{ runner.temp }}/menchara-android-build
         run: |
           NAME=MenChara-test.apk
-
-          if [ "$SIGNED_RELEASE" = "true" ]; then
-            NAME=MenChara-release.apk
-          fi
-
+          if [ "$SIGNED_RELEASE" = "true" ]; then NAME=MenChara-release.apk; fi
           node scripts/verify-apk.mjs android/app/build/outputs/apk/release/app-release.apk "$NAME" 2>&1 | tee diagnostics/11-apk-verification.log
-
       - name: Publier uniquement un APK vérifié
         uses: actions/upload-artifact@v4
         with:
@@ -248,7 +284,6 @@ jobs:
           path: ${{ runner.temp }}/menchara-android-build/artifacts/
           if-no-files-found: error
           retention-days: 14
-
       - name: Publier les diagnostics et le verrou même en cas d’échec
         if: always()
         uses: actions/upload-artifact@v4
@@ -260,7 +295,6 @@ jobs:
             ${{ runner.temp }}/menchara-android-build/android/app/build/reports/tests/
           if-no-files-found: warn
           retention-days: 14
-
       - name: Résumé de la compilation
         if: always()
         working-directory: ${{ github.workspace }}
@@ -273,11 +307,11 @@ jobs:
             echo "- Résultat : $BUILD_STATUS"
             echo '- APK publié seulement après vérification du bundle et de la signature.'
             echo '- Par défaut : signature de test et médias partiels autorisés ; ce n’est pas une livraison complète.'
-            echo '- Les logs numérotés et le verrou npm sont dans MenChara-diagnostics.'
+            echo '- Les logs numérotés, le verrou npm et le miroir Maven sélectionné sont dans MenChara-diagnostics.'
+            echo '- Le miroir Maven est vérifié avant Gradle ; le dépôt Maven Central original reste disponible.'
             echo '- Pour figer les transitives, versionner android-dependencies.lock.json sous build/.'
             echo '- Une réussite CI ne remplace pas un essai sur téléphone.'
           } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Supprimer la clé temporaire
         if: always()
         working-directory: ${{ github.workspace }}
