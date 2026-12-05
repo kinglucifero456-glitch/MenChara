@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "MenChara",
+    "slug": "menchara",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "menchara",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "menchara.irl",
+      "versionCode": 1,
+      "allowBackup": false,
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#101011"
+        }
+      ],
+      "expo-web-browser",
+      "expo-notifications"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -1,0 +1,89 @@
+name: Build MenChara APK
+on:
+  workflow_dispatch:
+    inputs:
+      require_all_media:
+        description: 'Exiger tous les médias originaux'
+        type: boolean
+        default: true
+      signed_release:
+        description: 'Générer aussi une release signée (secrets requis)'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Installer les dépendances
+        run: |
+          npm install
+          npx expo install @react-native-async-storage/async-storage expo-notifications expo-video expo-av expo-image expo-linear-gradient
+      - name: Vérifier les médias originaux
+        env:
+          STRICT: ${{ github.event_name == 'push' || inputs.require_all_media }}
+        run: |
+          if [ "$STRICT" = "true" ]; then node scripts/prepare-media.mjs --strict; else node scripts/prepare-media.mjs; fi
+      - name: Validation TypeScript
+        run: npx tsc --noEmit
+      - name: Tests de logique métier
+        run: npx --yes --package tsx tsx scripts/test-core.ts
+      - name: Générer le projet Android natif Expo
+        run: npx expo prebuild --platform android --clean --no-install
+      - name: Tests Android et APK Debug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      - name: Publier APK Debug
+        uses: actions/upload-artifact@v4
+        with:
+          name: MenChara-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Préparer la signature Release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/menchara-release.jks"
+          node scripts/configure-release.mjs
+      - name: Compiler APK Release signé
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+        working-directory: android
+        env:
+          MENCHARA_STORE_FILE: ${{ runner.temp }}/menchara-release.jks
+          MENCHARA_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MENCHARA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MENCHARA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew testReleaseUnitTest assembleRelease --no-daemon
+      - name: Publier APK Release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MenChara-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - name: Supprimer la clé temporaire
+        if: always()
+        run: rm -f "$RUNNER_TEMP/menchara-release.jks"

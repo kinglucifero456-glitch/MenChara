@@ -1,0 +1,11 @@
+import {readFile,writeFile} from 'node:fs/promises';
+const file='android/app/build.gradle';
+let text=await readFile(file,'utf8');
+const marker='signingConfigs {';
+if(!text.includes(marker))throw new Error('Configuration Gradle inconnue : signature non appliquée.');
+text=text.replace(marker,`${marker}\n        mencharaRelease {\n            storeFile file(System.getenv('MENCHARA_STORE_FILE'))\n            storePassword System.getenv('MENCHARA_STORE_PASSWORD')\n            keyAlias System.getenv('MENCHARA_KEY_ALIAS')\n            keyPassword System.getenv('MENCHARA_KEY_PASSWORD')\n        }`);
+const releasePattern=/(release\s*\{\s*(?:\/\/[^\n]*\n\s*)*)signingConfig signingConfigs\.debug/;
+if(!releasePattern.test(text))throw new Error('Bloc release Gradle inattendu : refuse une release avec la clé debug.');
+text=text.replace(releasePattern,'$1signingConfig signingConfigs.mencharaRelease');
+await writeFile(file,text);
+console.log('Signature release configurée via variables d’environnement. Aucun secret écrit dans le dépôt.');

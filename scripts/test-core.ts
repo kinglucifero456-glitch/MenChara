@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { defaultData,parseBackup,statistics,dayNumber,dayStatus,isDate,isTime,serializeBackup,AppData } from '../services/storage';
+import { programs,requiredMedia } from '../services/programs';
+let count=0;
+function test(name:string,run:()=>void){run();count++;console.log(`PASS ${name}`);}
+test('Bibliothèque officielle : 19/10/19 étapes',()=>assert.deepEqual(programs.map(p=>p.activities.length),[19,10,19]));
+test('Ordre identique matin/soir',()=>assert.deepEqual(programs[0].activities,programs[2].activities));
+test('Mengym à l’étape 11 avec objectif ×20',()=>{assert.equal(programs[0].activities[10].file,'mengym.mp4');assert.match(programs[0].activities[10].repetitions!,/×20/);});
+test('29 médias uniques',()=>{assert.equal(requiredMedia.length,29);assert.equal(new Set(requiredMedia).size,29);});
+test('Dates et heures invalides refusées',()=>{assert.equal(isDate('2026-02-30'),false);assert.equal(isDate('2028-02-29'),true);assert.equal(isTime('24:00'),false);assert.equal(isTime('05:00'),true);});
+const profile={name:'Test',age:25,startDate:'2026-12-01',goal:'Régularité',level:'beginner' as const};
+const data:AppData={...defaultData,profile,steps:[]};
+test('Calcul des jours calendaires',()=>{assert.equal(dayNumber(profile,new Date(2026,11,1,23)),1);assert.equal(dayNumber(profile,new Date(2026,11,30)),30);});
+test('Aucune statistique inventée',()=>{assert.equal(statistics(data).activities,0);assert.equal(statistics(data).progress,0);assert.equal(dayStatus(data,1),'empty');});
+const full:AppData={...data,steps:programs.flatMap(p=>p.activities.map(activity=>({day:1,program:p.id,step:activity.number,at:'2026-12-01T12:00:00.000Z'})))};
+test('Journée complète : 48 activités et 3 séances',()=>{assert.equal(full.steps.length,48);assert.equal(dayStatus(full,1),'complete');assert.equal(statistics(full).sessions,3);assert.equal(statistics(full).completed,1);});
+test('Sauvegarde/restauration sans alarmes activées',()=>{const restored=parseBackup(serializeBackup({...full,alarmEnabled:true,notificationIds:['test']}));assert.equal(restored.steps.length,48);assert.equal(restored.alarmEnabled,false);assert.deepEqual(restored.notificationIds,[]);});
+test('Doublons de validation refusés à la restauration',()=>assert.throws(()=>parseBackup(JSON.stringify({...full,steps:[...full.steps,full.steps[0]]}))));
+test('Récupération distincte de journée terminée',()=>assert.equal(dayStatus({...data,recoveryDays:[1]},1),'recovery'));
+test('Sauvegarde invalide refusée',()=>assert.throws(()=>parseBackup('{"version":2}')));
+console.log(`${count} tests exécutés avec succès.`);

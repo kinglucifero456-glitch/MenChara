@@ -1,0 +1,13 @@
+import { ReactNode } from 'react';
+import { View, Text, StyleSheet, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { theme } from '@/constants/theme';
+import { useMenChara } from '@/hooks/useMenChara';
+interface ScreenProps { children:ReactNode; title?:string; subtitle?:string; tab?:boolean }
+export function Screen({children,title,subtitle,tab=true}:ScreenProps){
+  const router=useRouter();const {error}=useMenChara();
+  return <SafeAreaView edges={tab ? ['top'] : ['bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS==='ios' ? 'padding' : 'height'} style={styles.flex}><View style={styles.container}>{title ? <View style={styles.header}><View style={styles.flex}><Text style={styles.brand}>MENCHARA <Text style={styles.mark}>/ 30</Text></Text><Text style={styles.title}>{title}</Text>{subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}</View><Pressable accessibilityLabel="Ouvrir le profil" onPress={()=>router.push('/profile')} style={({pressed})=>[styles.profile,{opacity:pressed ? .6 : 1}]}><Ionicons name="person-outline" color={theme.colors.text} size={22}/></Pressable></View> : null}{error ? <View style={styles.error}><Ionicons name="warning-outline" size={20} color={theme.colors.warning}/><Text style={styles.errorText}>{error}</Text></View> : null}{children}</View></KeyboardAvoidingView></SafeAreaView>;
+}
+const styles=StyleSheet.create({safe:{flex:1,backgroundColor:theme.colors.background},flex:{flex:1},container:{flex:1,width:'100%',maxWidth:960,alignSelf:'center'},header:{paddingHorizontal:theme.spacing.md,paddingTop:theme.spacing.sm,paddingBottom:theme.spacing.md,flexDirection:'row',gap:theme.spacing.sm,alignItems:'center'},brand:{fontSize:12,letterSpacing:3,fontWeight:'700',color:theme.colors.text,marginBottom:theme.spacing.xs},mark:{color:theme.colors.primary},title:{fontSize:28,fontWeight:'700',color:theme.colors.text,letterSpacing:-.8},subtitle:{fontSize:14,lineHeight:22,color:theme.colors.muted,marginTop:4},profile:{width:48,height:48,borderRadius:24,backgroundColor:theme.colors.raised,alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:theme.colors.border},error:{marginHorizontal:theme.spacing.md,marginBottom:theme.spacing.sm,padding:theme.spacing.sm,backgroundColor:theme.colors.primarySoft,borderRadius:theme.radius.sm,flexDirection:'row',gap:theme.spacing.xs},errorText:{flex:1,color:theme.colors.warning,fontSize:14,lineHeight:22}});
