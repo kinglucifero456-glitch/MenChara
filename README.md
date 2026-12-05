@@ -1,74 +1,90 @@
-# MenChara — 1.0.0
+# MenChara — Android / Expo
 
-Application Android React Native / Expo, package `menchara.irl`. Projet Kotlin/Compose non fourni : l’environnement OnSpace prend en charge Expo. Un projet Gradle Android est généré par `expo prebuild`, ouvrable dans Android Studio.
+Application locale React Native / Expo, package `menchara.irl`. L’environnement OnSpace ne fournit pas de projet Kotlin/Compose. Le projet Android Gradle est généré par Expo.
 
-## État réel de la livraison
+## Construire l’APK : procédure actuelle
 
-Cette base fonctionne avec des données locales réelles, sans authentification, serveur, statistiques fictives ou activité préremplie. Elle n’est **pas certifiée complète ni testée sur appareil**. Les alarmes Android avancées demandées (réveil exact, son prolongé en arrière-plan, écran forcé, volume système, gestion DND et service foreground) ne sont pas implémentées. Les notifications locales Expo sont une fonctionnalité distincte, explicitement décrite dans l’app.
+Le workflow a été refondu : **il ne tente plus d’installer le manifeste général du template OnSpace**. Les anciens nettoyages package par package ne sont plus utilisés.
 
-Les 28 médias autres que le logo n’ont pas été fournis. Aucun substitut n’a été créé. Les programmes bloquent la lecture et la validation d’une activité dont le média manque ; leurs autres étapes sont consultables. Les descriptions restent neutres jusqu’à l’examen réel des images et vidéos. Ajouter les fichiers ne suffit pas à analyser les mouvements. La bibliothèque respecte les ordres 19 / 10 / 19 et la mention ×20 de `mengym.mp4`, sans imposer ces répétitions.
+1. Synchronise les changements OnSpace vers GitHub. Sur **main**, vérifie la présence de `build/android-profile.json` et de l’étape **Préparer le projet de build isolé** dans `.github/workflows/build-apk.yml`.
+2. Ouvre **Actions → Build MenChara APK → Run workflow → main**. Lance une nouvelle exécution, pas **Re-run jobs** sur une ancienne révision.
+3. Pour obtenir d’abord un APK de test avec les fichiers actuellement disponibles, laisse **Exiger les 29 médias** et **Utiliser la signature de production** désactivés. Le push sur main utilise aussi ce mode de test partiel. Les activités sans média restent indisponibles : elles ne sont ni simulées ni remplacées.
+4. En cas de réussite, télécharge **MenChara-apk-N**, décompresse le ZIP puis installe **MenChara-test.apk**. Son JavaScript est intégré : **aucun serveur Metro ni ordinateur n’est requis pour lancer cet APK**. Sa clé de signature est une clé debug, même si Gradle utilise la variante release pour intégrer le bundle.
+5. **MenChara-diagnostics-N** contient les logs numérotés, l’inventaire des médias, le résultat de vérification de l’APK et `android-dependencies.lock.json`. Il est publié même si une étape ultérieure échoue, dans la mesure où GitHub peut téléverser les artefacts.
+6. Après la première résolution réussie, ajoute le fichier `android-dependencies.lock.json` de cet artefact au dépôt sous **`build/android-dependencies.lock.json`**. Les compilations suivantes utilisent ce verrou versionné. Il n’est pas nécessaire de modifier le `package.json` OnSpace.
 
-## Fonctionnalités implémentées
+**Aucun APK n’a été compilé ni testé sur appareil depuis cet éditeur.** La nouvelle exécution GitHub reste nécessaire pour confirmer le résultat. Aucune solution ne peut garantir l’absence de toute erreur future : réseau, quotas LFS, modifications du code et nouveaux médias restent des facteurs externes. Cette chaîne vise à isoler les causes et à rendre les installations reproductibles, sans masquer les erreurs.
 
-- Profil local modifiable : nom, âge, objectif, niveau, date de début. Pas de compte ni de collecte d’IP pour le profil.
-- Stockage persistant AsyncStorage, sauvegarde JSON validée et restauration, réinitialisation avec confirmation. Écriture sérialisée ; erreur de lecture protégée contre l’écrasement involontaire.
-- Accueil, bibliothèque de programmes, séances START / NEXT / END, validation manuelle des étapes réellement réalisées, prévention du double comptage.
-- Calendrier de 30 jours : non commencée, en cours, partielle, terminée, récupération. Les étapes déjà enregistrées sont conservées même en récupération.
-- Statistiques calculées : 48 activités/jour, 1440/cycle, 90 séances, progression, bilan hebdomadaire, série et historique. La série inclut une journée avec une activité ou une récupération, pas nécessairement une journée complète.
-- Focus : rappels 05:00 / 13:00 / 20:00. Random : heure, programme et jours indépendants, ajout/modification/suppression (20 rappels maximum). Activation explicite avec permission.
-- Notifications datées sur les jours futurs du cycle ; annulation avant replanification ; ouverture du programme associé. iOS limité à 60 occurrences pour rester sous sa limite système ; cible principale Android.
-- Écran de rappel : vidéo et audio originaux lorsqu’intégrés, lecture visible limitée à 3 minutes, arrêt manuel ou lors du passage en arrière-plan. Son système standard pour la notification.
-- Page Règles : formulations originales et précautions équilibrées ; galerie officielle lorsque les images sont présentes.
-- Paramètres, état des médias, confidentialité et limites clairement affichés.
+## Pourquoi cette solution diffère des correctifs précédents
 
-Le stockage n’est pas chiffré par l’app. Android `allowBackup:false` désactive la sauvegarde automatique OS ; la sauvegarde JSON exportée reste sous le contrôle de l’utilisateur. La désinstallation peut supprimer les données.
+Les captures successives ont montré :
 
-## Installation locale
+- Un paquet SDK `tools` supprimé et deux identifiants SDK transmis comme un paquet unique.
+- `react-native-dynamic`, dépendance de template inutilisée exigeant React 16.
+- Puis `lucide-react-native@0.475.0`, autre dépendance de template refusant React 19. MenChara utilise les icônes Ionicons, pas Lucide.
 
-Prérequis : Node 22, JDK 17, Android Studio avec SDK Android, environnement Expo compatible avec le SDK du package existant.
+Retirer une seule dépendance du manifeste général expose simplement le conflit suivant. Désormais :
+
+- **Projet temporaire séparé** : seules les sources MenChara, ses médias et les alertes `template/ui` sont copiés. Les modules de compte/cloud inutilisés, les dépendances globales OnSpace, les anciens node_modules, les configurations Metro personnalisées et les secrets ne sont pas copiés. Le dépôt source reste intact.
+- **Profil Android dédié** : versions directes exactes du socle Expo 53.0.27 / React 19.0.0 / React Native 0.79.6, et modules compatibles issus de la matrice SDK Expo. Le choix du SDK concerne cette compilation isolée ; aucune migration du manifeste OnSpace n’est effectuée.
+- **Installation depuis un verrou** : npm 10.9.2, résolution normale des peers, puis `npm ci`. Pas de `--force`, pas de `--legacy-peer-deps`, pas de `expo install --fix` qui modifierait les versions pendant chaque build.
+- **Première résolution explicite** : si aucun verrou versionné n’existe, le workflow restaure celui de son cache exact ou en génère un. Ce cache n’est pas une garantie permanente : il peut expirer. Versionner le verrou produit est nécessaire pour figer durablement les dépendances transitives. Un verrou obsolète provoque une erreur claire, pas une réécriture silencieuse.
+- **Contrôles précoces** : audit des imports externes, contrôle Expo non modifiant, TypeScript, 12 tests métier et génération du bundle Android avant la compilation native.
+- **Chaîne native maîtrisée** : Ubuntu 24.04, Node majeur 22, JDK majeur 17, SDK Android 35, build-tools 35.0.0 et NDK 27.1.12297006. Node et Java reçoivent encore les mises à jour de leur branche ; les actions GitHub restent référencées par tag majeur. Gradle est celui du template Expo généré. Ce n’est pas une reproduction binaire bit à bit de tous les outils.
+- **Ressources limitées** : deux workers Gradle, mémoire Java bornée, architectures ARM 32/64 bits pour les téléphones ciblés. L’APK ne cible pas les émulateurs x86.
+- **Publication contrôlée** : signature vérifiée avec apksigner, identité `menchara.irl`, DEX, bibliothèques ARM et bundle JavaScript présents. Un rapport fournit le SHA-256, le commit et le nombre réel de médias. Les tests sur téléphone restent indispensables.
+
+### Maintenir le profil sans relancer une série de conflits
+
+Pour ajouter une bibliothèque utilisée par le code :
+
+1. Ajoute une **version exacte compatible avec le SDK choisi** dans `build/android-profile.json`. L’audit signale les imports absents ; il ne télécharge pas arbitrairement de nouvelles bibliothèques.
+2. Génère explicitement un nouveau verrou dans le dossier de build isolé, examine le changement puis remplace `build/android-dependencies.lock.json`.
+3. Compile et teste. Une migration SDK doit mettre à jour ensemble le profil, les outils Android, les contrôles et les usages d’API ; ne mélange pas des versions Expo de plusieurs SDK.
+
+Sans verrou versionné, la première résolution d’une nouvelle empreinte de profil produit un nouvel artefact de verrou. Avec un verrou versionné incompatible, le workflow s’arrête pour demander sa mise à jour : c’est volontaire.
+
+## Installation / compilation locale isolée
+
+Prérequis : Node 22, npm 10.9.2, JDK 17, SDK Android avec API 35 / build-tools 35.0.0 / NDK 27.1.12297006 ; ffmpeg pour la validation avec ffprobe. Les exemples suivants sont pour un shell Linux/macOS.
 
 ```sh
-npm install
-npx expo install @react-native-async-storage/async-storage expo-notifications expo-video expo-av expo-image expo-linear-gradient
-node scripts/prepare-media.mjs
-npx tsc --noEmit
-npx --yes --package tsx tsx scripts/test-core.ts
-npx expo start
+# Depuis le dépôt : ne pas installer le manifeste général OnSpace.
+node scripts/prepare-android-build.mjs /tmp/menchara-android-build
+cd /tmp/menchara-android-build
+npm install --global npm@10.9.2
+node scripts/install-android-dependencies.mjs
+node scripts/audit-android-build.mjs
+npx --no-install expo install --check
+node scripts/prepare-media.mjs --probe
+npx --no-install tsc --noEmit
+npx --no-install tsx scripts/test-core.ts
+npx --no-install expo export --platform android --output-dir bundle-check
+npx --no-install expo prebuild --platform android --clean --no-install
+chmod +x android/gradlew
+android/gradlew -p android testReleaseUnitTest assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+node scripts/verify-apk.mjs
 ```
 
-Pour un vrai test Android, ne te limite pas à Expo Go ni au navigateur :
+`artifacts/MenChara-test.apk` est un APK autonome de test. Le dossier temporaire peut être supprimé. La préparation refuse de supprimer un dossier non marqué MenChara ou de travailler dans le dépôt. Une nouvelle préparation efface le dossier temporaire marqué : copie d’abord le verrou et les artefacts que tu souhaites conserver. Windows nécessite une adaptation des chemins et `gradlew.bat`.
 
-```sh
-node scripts/prepare-media.mjs --strict
-npx expo prebuild --platform android --clean --no-install
-npx expo run:android
-# Ou ouvre android/ dans Android Studio.
-cd android
-./gradlew testDebugUnitTest assembleDebug
-```
+Pour mettre à jour explicitement un verrou après modification du profil, prépare le dossier, supprime **uniquement son verrou temporaire**, puis exécute `node scripts/install-android-dependencies.mjs`. Copie `diagnostics/android-dependencies.lock.json` vers `build/android-dependencies.lock.json` dans le dépôt après examen. Ne supprime pas le verrou versionné lors d’un build ordinaire.
 
-Windows : utiliser `gradlew.bat`. L’APK debug est dans `android/app/build/outputs/apk/debug/app-debug.apk`. `--clean` régénère le projet natif et supprime les modifications manuelles de ce dossier.
+## Médias originaux
 
-## Médias originaux et logo
+Les 29 noms sont définis dans `services/programs.ts` et dans `assets/media/README.md`. Le script prépare des `require()` statiques uniquement pour les fichiers réellement présents, sans modifier leurs octets. Les médias déjà ajoutés sont conservés ; il ne faut pas considérer toute la bibliothèque comme absente.
 
-Place les 29 fichiers précisément dans `assets/media/` (voir son README). Respecte les noms et formats. Le script télécharge uniquement `mencharajpg.jpg` depuis l’URL officielle fournie, uniquement s’il n’existe pas déjà. Il conserve ses octets et génère `services/mediaRegistry.ts` avec des `require()` statiques des fichiers présents. L’app installée ne télécharge aucun média pendant l’usage.
+- `eyebrows.webp` n’est **pas** `eyebrows.mp4` ; `lip.webp` n’est **pas** `lip.mp4`. Ces images ne sont pas converties ou renommées en vidéos. Le rapport distingue les fichiers requis manquants et les fichiers non référencés.
+- Fichiers vides, pointeurs Git LFS non téléchargés et médias non lisibles par ffprobe provoquent une erreur explicite, même en mode partiel. ffprobe examine le conteneur et les flux ; cela ne certifie ni le décodage complet ni la compatibilité de chaque téléphone.
+- **Exiger les 29 médias** bloque une livraison complète lorsque des fichiers manquent. Le mode partiel sert uniquement au test et conserve les blocages d’activité visibles.
+- Seul le logo est téléchargé depuis son URL officielle s’il manque localement. Si le téléchargement échoue, le mode partiel reste possible sans logo ; le mode complet exige le fichier. Ajoute `mencharajpg.jpg` au dépôt pour éliminer cette dépendance réseau au build.
+- Git LFS : versionne `.gitattributes` et surveille les quotas GitHub. Le checkout télécharge les fichiers LFS. Une erreur de quota ne peut pas être corrigée en inventant un média.
 
-L’aperçu du profil peut afficher le logo original via son URL tant que le registre local n’a pas été préparé. Cette exception ne permet pas de déclarer l’aperçu entièrement hors ligne. L’APK préparé utilise le logo local pour le profil et l’icône ; Android applique son masque d’icône système. Aucun faux logo n’a été généré.
+L’APK préparé utilise ses médias localement. Ajouter les vidéos ne constitue pas une analyse des mouvements : les descriptions restent prudentes jusqu’à leur examen réel.
 
-`--strict` bloque une compilation dite complète s’il manque un média. Sans strict, un APK de développement peut être produit avec les manques explicitement visibles, mais ce n’est pas une livraison complète. Un gros MP4 peut nécessiter Git LFS ; vérifier les quotas GitHub et taille APK. La présence/non-nullité du fichier ne prouve pas sa lisibilité : la contrôler sur appareil. Les lecteurs affichent une erreur si un média est illisible.
+## Signature de production
 
-## Compilation via GitHub Actions
-
-1. Dans GitHub, crée un dépôt **privé** vide. Depuis OnSpace, exporte le code ou connecte le bouton GitHub, puis importe tous les fichiers (sans node_modules, clés de signature ni sauvegardes personnelles).
-2. Ajoute les médias à `assets/media/`. Pour les gros fichiers : `git lfs install`, `git lfs track "assets/media/*.mp4"`, puis versionne `.gitattributes`. Le checkout Actions utilise LFS.
-3. Vérifie que `.github/workflows/build-apk.yml` est présent sur `main`. GitHub → Settings → Actions → General : autorise les Actions si nécessaire.
-4. GitHub → Actions → **Build MenChara APK** → **Run workflow**. Par défaut tous les médias sont exigés. Le push sur main les exige aussi. Pour un test partiel, décoche l’option dans le lancement manuel : les étapes sans médias resteront indisponibles.
-5. Le workflow installe les versions Expo compatibles, prépare les médias, lance TypeScript, les tests métier et Gradle, puis publie **MenChara-debug-apk** dans **Artifacts** sur la page de l’exécution. Aucun APK n’est annoncé avant que cette exécution réussisse.
-6. Télécharge l’artefact ZIP, extrais `app-debug.apk`, transfère-le sur ton téléphone. Autorise l’installation depuis cette source lorsque Android le demande. Le debug est installable pour test, pas une release de production.
-
-### Release signée
-
-Crée une clé localement, hors du dépôt :
+Le test par défaut est signé avec une clé debug. Il n’est pas une livraison de production. Pour utiliser une clé personnelle :
 
 ```sh
 keytool -genkeypair -v -keystore menchara-release.jks -alias menchara -keyalg RSA -keysize 2048 -validity 10000
@@ -76,20 +92,39 @@ base64 -w 0 menchara-release.jks > keystore-base64.txt
 # macOS : base64 -i menchara-release.jks | tr -d '\n' > keystore-base64.txt
 ```
 
-Conserve la clé et ses mots de passe de manière sûre : ils sont nécessaires pour publier des mises à jour. GitHub → Settings → Secrets and variables → Actions : ajoute `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Ne publie ni JKS ni fichier base64. Lance le workflow avec **signed_release** activé. Le script configure Gradle via variables d’environnement, refuse un bloc inattendu au lieu d’utiliser la clé debug, puis le workflow publie **MenChara-release-apk** et supprime la clé temporaire. Tester ensuite l’installation et la signature du fichier généré.
+Conserve la clé et ses mots de passe hors du dépôt. Dans **GitHub → Settings → Secrets and variables → Actions**, ajoute :
 
-## Contraintes notifications / Android
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
 
-- Ce ne sont pas des alarmes exactes AlarmManager ni un service sonore foreground. Aucune permission d’alarme exacte ou d’accès DND n’est demandée puisqu’elle ne serait pas utilisée.
-- Le son de notification est le son système. `manchara.mp3` et `mancharavid.mp4` jouent seulement sur l’écran visible associé, s’ils sont intégrés. Le volume du lecteur respecte le réglage système ; pas d’augmentation forcée.
-- Android peut différer/bloquer les notifications : permission refusée, DND, batterie, fermeture forcée, comportement constructeur. La restauration après reboot dépend des mécanismes Expo/Android ; elle n’est pas certifiée. Rouvrir l’app reprogramme les occurrences futures.
-- Les dates sont calculées en heure locale. Un changement de fuseau/heure est pris en compte au retour au premier plan, pas garanti immédiatement si l’app est fermée.
-- Les occurrences passées ne sont pas rejouées. Un changement de configuration annule les anciennes notifications et exige la réactivation. Une ouverture de notification est comptée une fois, sans être assimilée à une séance réalisée.
+Lance **Run workflow** avec **Utiliser la signature de production** activé. Pour une livraison avec tous les médias, active aussi leur exigence. Le workflow vérifie les secrets, configure la signature, produit `MenChara-release.apk`, vérifie sa signature et supprime la clé temporaire. Un certificat debug détecté en mode production interdit la publication. Il ne génère pas de nouvelle clé automatiquement.
+
+Une application de test déjà installée avec le même package mais une autre clé peut empêcher l’installation de la release. Exporte tes données avant toute désinstallation ; Android peut les supprimer. Pour publier des mises à jour, conserve le même certificat et incrémente les versions dans `app.json`.
+
+## Fonctionnalités et limites réelles de l’application
+
+- Profil local modifiable, sans compte ni collecte d’IP pour le profil.
+- Données persistantes AsyncStorage, sauvegarde/restauration JSON validées, écritures sérialisées et protection contre l’écrasement après erreur de lecture.
+- Programmes 19 / 10 / 19 étapes, START / NEXT / END, validation manuelle et prévention du double comptage. Une activité sans média ne peut pas être validée comme réalisée.
+- Cycle de 30 jours, récupération distincte, statistiques calculées sur les données réelles : 48 activités/jour, 1440/cycle, 90 séances. La série inclut activité ou récupération, pas nécessairement une journée complète.
+- Focus 05:00 / 13:00 / 20:00, rappels Random indépendants, activation explicite avec permission, annulation avant replanification et ouverture du programme associé.
+- Écran de rappel avec audio/vidéo originaux lorsqu’intégrés, arrêt manuel, durée limitée à 3 minutes et arrêt lors du passage en arrière-plan.
+- Règles, précautions, état des médias et confidentialité affichés.
+
+**Les alarmes Android avancées ne sont pas implémentées** : réveil exact AlarmManager, son prolongé en arrière-plan, écran forcé, volume système, DND et service foreground. Les notifications Expo ne remplacent pas ces fonctions. Elles peuvent être différées/bloquées par Android, la batterie, une fermeture forcée ou le constructeur. Le comportement après reboot doit être testé ; rouvrir l’app reprogramme les occurrences futures. Les occurrences passées ne sont pas rejouées.
+
+Le stockage n’est pas chiffré. `allowBackup:false` désactive la sauvegarde automatique Android ; les exports JSON restent sous le contrôle de l’utilisateur. La désinstallation peut supprimer les données. L’aperçu OnSpace du profil peut afficher le logo officiel distant tant que son registre local n’est pas préparé ; cela ne constitue pas un aperçu entièrement hors ligne.
+
+## Diagnostic et validation
+
+Consulte `TESTS.md`. L’éditeur ne dispose pas de terminal, de Gradle, d’émulateur ni de téléphone : les scripts et le workflow sont fournis, **pas des résultats PASS inventés**.
+
+Si une exécution échoue : ouvre la première étape rouge ou télécharge **MenChara-diagnostics-N**, puis conserve son log numéroté complet. Les avertissements du résumé ne suffisent pas. Le verrou est archivé après sa génération, même si l’installation ou une étape ultérieure échoue ; en cas d’échec avant génération, seul le log est disponible.
+
+Les vérifications ZIP, signature et bundle ne prouvent pas que tous les parcours fonctionnent sur téléphone. Après un build réussi, tester l’installation, le lancement sans Metro, le mode avion, les lecteurs, la persistance, les notifications et la mise à jour avec la même signature.
 
 ## Architecture
 
-`services/` : stockage, règles métier pures, programmes, notifications et références médias. `contexts/` : état partagé et opérations sérialisées. `hooks/` : consommateurs, formulaires, séance et lecture audio. `components/` : primitives, cartes, formulaires et lecteurs. `app/` : pages Expo Router. `scripts/` : outillage de préparation/tests/signature, pas un backend Node.
-
-## Tests et résultats
-
-Consulte `TESTS.md`. **Aucun test automatique, compilation ou essai appareil n’a pu être exécuté depuis cet environnement d’édition**. Le script contient 12 tests, il ne constitue pas un résultat de test. Les logs Actions fourniront les vrais résultats. Les tests unitaires Gradle générés peuvent ne contenir aucun test métier Android ; ils ne remplacent pas les tests sur téléphone. Le cahier des charges complet, notamment les alarmes avancées et l’analyse des médias, reste non validé.
+`services/` : données et règles ; `contexts/` : état partagé ; `hooks/` : logique ; `components/` : interface ; `app/` : Expo Router. `build/android-profile.json` : dépendances de compilation séparées. `scripts/` : outillage local/CI, pas un backend Node. Aucun service distant n’est requis pour les données de l’application.

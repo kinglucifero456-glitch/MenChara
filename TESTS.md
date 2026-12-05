@@ -23,7 +23,25 @@ Commande : `npx --yes --package tsx tsx scripts/test-core.ts`.
 | Récupération distincte | Non exécuté |
 | Refus sauvegarde incompatible | Non exécuté |
 
-`npx tsc --noEmit`, préparation strict des médias, `testDebugUnitTest`, `assembleDebug` : non exécutés. Le workflow les exécutera ; un job réussi n’est pas un test de fiabilité des alarmes sur appareil.
+`tsc --noEmit`, audit des imports, contrôle Expo, préparation avec ffprobe, export du bundle Android, `testReleaseUnitTest`, `assembleRelease` et vérification apksigner : non exécutés depuis l’éditeur. Le workflow de compilation isolée les exécutera ; un job réussi n’est pas un test de fiabilité des alarmes sur appareil.
+
+## Contrôles de la nouvelle chaîne APK
+
+| Contrôle | Attendu | État |
+| --- | --- | --- |
+| Isolation du manifeste OnSpace | Profil Android seul, sans react-native-dynamic ni Lucide inutilisés | Vérification statique seulement |
+| Installation npm | Peers normaux, verrou v3, npm ci ; aucune installation forcée | À exécuter dans Actions |
+| Réutilisation du verrou versionné | Même graphe et intégrités npm pour le même profil | À vérifier après archivage du premier verrou |
+| Nouvel import externe | Arrêt explicite si absent du profil | À tester |
+| Fichiers LFS / médias vides / illisibles | Erreur nommant le fichier, pas de substitution | À tester |
+| Médias partiels | APK de test autorisé, manques visibles et activités bloquées | À tester |
+| Build complet | Refus si un des 29 médias requis manque | À tester |
+| Bundle intégré à l’APK | assets/index.android.bundle présent | À exécuter dans Actions |
+| Signature / package / architectures | Certificat valide, menchara.irl, ARM 32/64 | À exécuter dans Actions |
+| APK sans serveur Metro | Lancement autonome réel sur téléphone | À tester |
+| Diagnostics après échec | Logs et verrou disponibles si déjà générés | À tester |
+
+Les versions directes sont exactes ; sans verrou versionné, la première résolution peut encore varier sur les dépendances transitives. Le cache ne remplace pas le verrou conservé dans le dépôt. Aucune garantie d’absence de problèmes futurs ou de reproduction binaire bit à bit n’est revendiquée.
 
 ## Matrice manuelle à réaliser
 
