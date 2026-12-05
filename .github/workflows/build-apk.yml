@@ -1,31 +1,79 @@
 name: Build MenChara APK
+run-name: MenChara APK · ${{ github.ref_name }} · ${{ github.run_number }}
 on:
   workflow_dispatch:
     inputs:
       require_all_media:
-        description: 'Exiger tous les médias originaux'
+        description: 'Exiger les 29 médias (désactivé = APK de test partiel)'
         type: boolean
-        default: true
+        default: false
       signed_release:
-        description: 'Générer aussi une release signée (secrets requis)'
+        description: 'Utiliser la signature de production (secrets requis)'
         type: boolean
         default: false
   push:
     branches: [main]
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'constants/**'
+      - 'contexts/**'
+      - 'hooks/**'
+      - 'services/**'
+      - 'assets/**'
+      - 'template/ui/**'
+      - 'build/**'
+      - 'scripts/**'
+      - 'app.json'
+      - '.github/workflows/build-apk.yml'
 permissions:
   contents: read
+concurrency:
+  group: menchara-apk-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ runner.temp }}/menchara-android-build
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      SIGNED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Récupérer le code et les vrais fichiers LFS
+        uses: actions/checkout@v6
         with:
           lfs: true
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Préparer le projet de build isolé
+        working-directory: ${{ github.workspace }}
+        run: |
+          node scripts/prepare-android-build.mjs "$RUNNER_TEMP/menchara-android-build" 2>&1 | tee "$RUNNER_TEMP/menchara-build-setup.log"
+      - name: Fixer npm et vérifier les scripts
+        run: |
+          npm install --global npm@10.9.2 --no-audit --no-fund 2>&1 | tee diagnostics/00-npm-toolchain.log
+          for script in scripts/*.mjs; do node --check "$script"; done
+          { echo "Commit: $GITHUB_SHA"; node --version; npm --version; } | tee diagnostics/environment.txt
+      - name: Restaurer le verrou initial si non versionné
+        if: ${{ hashFiles('build/android-dependencies.lock.json') == '' }}
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/menchara-android-build/package-lock.json
+          key: menchara-npm10-v1-${{ runner.os }}-${{ hashFiles('build/android-profile.json') }}
+      - name: Installer uniquement le profil Android depuis son verrou
+        run: node scripts/install-android-dependencies.mjs 2>&1 | tee diagnostics/01-dependencies.log
+      - name: Contrôler les imports et la compatibilité Expo
+        run: |
+          node scripts/audit-android-build.mjs 2>&1 | tee diagnostics/02-imports.log
+          npx --no-install expo install --check 2>&1 | tee diagnostics/03-expo-compatibility.log
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -33,44 +81,41 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # Le paquet historique 'tools' a été retiré par Google.
-          # Une seule ligne : les paquets supplémentaires se séparent par des espaces.
-          # Gradle installe les plateformes/build-tools requis par la version Expo.
           packages: 'platform-tools'
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
+      - name: Installer les outils Android du profil SDK 53
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" 2>&1 | tee diagnostics/04-android-sdk.log
+          java -version 2>&1 | tee -a diagnostics/environment.txt
       - uses: gradle/actions/setup-gradle@v5
-      - name: Installer les dépendances
-        run: |
-          # Dépendance du template non utilisée par MenChara : exige React 16.
-          # Nettoyage uniquement dans la copie du runner, sans modifier le dépôt.
-          # Conserver React 19 et la résolution npm normale (sans --force).
-          npm pkg delete dependencies.react-native-dynamic devDependencies.react-native-dynamic
-          npm install
-          npx expo install @react-native-async-storage/async-storage expo-notifications expo-video expo-av expo-image expo-linear-gradient
-      - name: Vérifier les médias originaux
-        env:
-          STRICT: ${{ github.event_name == 'push' || inputs.require_all_media }}
-        run: |
-          if [ "$STRICT" = "true" ]; then node scripts/prepare-media.mjs --strict; else node scripts/prepare-media.mjs; fi
-      - name: Validation TypeScript
-        run: npx tsc --noEmit
-      - name: Tests de logique métier
-        run: npx --yes --package tsx tsx scripts/test-core.ts
-      - name: Générer le projet Android natif Expo
-        run: npx expo prebuild --platform android --clean --no-install
-      - name: Tests Android et APK Debug
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug --no-daemon
-      - name: Publier APK Debug
-        uses: actions/upload-artifact@v4
         with:
-          name: MenChara-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - name: Préparer la signature Release
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Vérifier les médias sans les remplacer
+        env:
+          STRICT: ${{ github.event_name == 'workflow_dispatch' && inputs.require_all_media }}
+        run: |
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ARGS=(--probe)
+          if [ "$STRICT" = "true" ]; then ARGS+=(--strict); fi
+          node scripts/prepare-media.mjs "${ARGS[@]}" 2>&1 | tee diagnostics/05-media.log
+      - name: Valider TypeScript et les règles métier
+        run: |
+          npx --no-install tsc --noEmit 2>&1 | tee diagnostics/06-typescript.log
+          npx --no-install tsx scripts/test-core.ts 2>&1 | tee diagnostics/07-core-tests.log
+      - name: Vérifier le bundle Android avant Gradle
+        run: |
+          npx --no-install expo config --type public --json > diagnostics/expo-config.json
+          npx --no-install expo export --platform android --output-dir bundle-check 2>&1 | tee diagnostics/08-bundle.log
+      - name: Générer le projet natif sans réinstaller les dépendances
+        run: |
+          npx --no-install expo prebuild --platform android --clean --no-install 2>&1 | tee diagnostics/09-prebuild.log
+          chmod +x android/gradlew
+          cp android/gradle/wrapper/gradle-wrapper.properties diagnostics/gradle-wrapper.properties
+      - name: Préparer la signature de production
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -78,25 +123,62 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          for variable in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!variable}" ]; then echo "::error::Secret de signature absent : $variable"; exit 1; fi
+          done
+          umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/menchara-release.jks"
           node scripts/configure-release.mjs
-      - name: Compiler APK Release signé
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
-        working-directory: android
+      - name: Compiler un APK autonome avec JavaScript intégré
         env:
           MENCHARA_STORE_FILE: ${{ runner.temp }}/menchara-release.jks
-          MENCHARA_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          MENCHARA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          MENCHARA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew testReleaseUnitTest assembleRelease --no-daemon
-      - name: Publier APK Release
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+          MENCHARA_STORE_PASSWORD: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEYSTORE_PASSWORD) || '' }}
+          MENCHARA_KEY_ALIAS: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEY_ALIAS) || '' }}
+          MENCHARA_KEY_PASSWORD: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEY_PASSWORD) || '' }}
+        run: |
+          android/gradlew -p android testReleaseUnitTest assembleRelease --no-daemon --stacktrace --console=plain --max-workers=2 \
+            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a \
+            '-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m' 2>&1 | tee diagnostics/10-gradle.log
+      - name: Vérifier le bundle, la signature et le contenu de l’APK
+        run: |
+          NAME=MenChara-test.apk
+          if [ "$SIGNED_RELEASE" = "true" ]; then NAME=MenChara-release.apk; fi
+          node scripts/verify-apk.mjs android/app/build/outputs/apk/release/app-release.apk "$NAME" 2>&1 | tee diagnostics/11-apk-verification.log
+      - name: Publier uniquement un APK vérifié
         uses: actions/upload-artifact@v4
         with:
-          name: MenChara-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: MenChara-apk-${{ github.run_number }}
+          path: ${{ runner.temp }}/menchara-android-build/artifacts/
           if-no-files-found: error
+          retention-days: 14
+      - name: Publier les diagnostics et le verrou même en cas d’échec
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MenChara-diagnostics-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/menchara-build-setup.log
+            ${{ runner.temp }}/menchara-android-build/diagnostics/
+            ${{ runner.temp }}/menchara-android-build/android/app/build/reports/tests/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Résumé de la compilation
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          BUILD_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo '## MenChara — compilation Android isolée'
+            echo "- Commit : $GITHUB_SHA"
+            echo "- Résultat : $BUILD_STATUS"
+            echo '- APK publié seulement après vérification du bundle et de la signature.'
+            echo '- Par défaut : signature de test et médias partiels autorisés ; ce n’est pas une livraison complète.'
+            echo '- Les logs numérotés et le verrou npm sont dans MenChara-diagnostics.'
+            echo '- Pour figer les transitives, versionner android-dependencies.lock.json sous build/.'
+            echo '- Une réussite CI ne remplace pas un essai sur téléphone.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Supprimer la clé temporaire
         if: always()
+        working-directory: ${{ github.workspace }}
         run: rm -f "$RUNNER_TEMP/menchara-release.jks"
