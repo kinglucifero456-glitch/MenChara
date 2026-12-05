@@ -1,194 +1,46 @@
-name: Build MenChara APK
-run-name: MenChara APK · ${{ github.ref_name }} · ${{ github.run_number }}
-on:
-  workflow_dispatch:
-    inputs:
-      require_all_media:
-        description: 'Exiger les 29 médias (désactivé = APK de test partiel)'
-        type: boolean
-        default: false
-      signed_release:
-        description: 'Utiliser la signature de production (secrets requis)'
-        type: boolean
-        default: false
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'components/**'
-      - 'constants/**'
-      - 'contexts/**'
-      - 'hooks/**'
-      - 'services/**'
-      - 'assets/**'
-      - 'template/ui/**'
-      - 'build/**'
-      - 'scripts/**'
-      - 'app.json'
-      - '.github/workflows/build-apk.yml'
-permissions:
-  contents: read
-concurrency:
-  group: menchara-apk-${{ github.ref }}
-  cancel-in-progress: false
-jobs:
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    env:
-      CI: '1'
-      EXPO_NO_TELEMETRY: '1'
-      SIGNED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
-    steps:
-      - name: Récupérer le code et les vrais fichiers LFS
-        uses: actions/checkout@v6
-        with:
-          lfs: true
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - name: Préparer le projet de build isolé
-        working-directory: ${{ github.workspace }}
-        run: |
-          node scripts/prepare-android-build.mjs "$RUNNER_TEMP/menchara-android-build" 2>&1 | tee "$RUNNER_TEMP/menchara-build-setup.log"
-      - name: Fixer npm et vérifier les scripts
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          npm install --global npm@10.9.2 --no-audit --no-fund 2>&1 | tee diagnostics/00-npm-toolchain.log
-          for script in scripts/*.mjs; do node --check "$script"; done
-          { echo "Commit: $GITHUB_SHA"; node --version; npm --version; } | tee diagnostics/environment.txt
-      - name: Restaurer le verrou initial si non versionné
-        if: ${{ hashFiles('build/android-dependencies.lock.json') == '' }}
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/menchara-android-build/package-lock.json
-          key: menchara-npm10-v1-${{ runner.os }}-${{ hashFiles('build/android-profile.json') }}
-      - name: Installer uniquement le profil Android depuis son verrou
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: node scripts/install-android-dependencies.mjs 2>&1 | tee diagnostics/01-dependencies.log
-      - name: Contrôler les imports et la compatibilité Expo
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          node scripts/audit-android-build.mjs 2>&1 | tee diagnostics/02-imports.log
-          npx --no-install expo install --check 2>&1 | tee diagnostics/03-expo-compatibility.log
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-      - name: Installer les outils Android du profil SDK 53
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" 2>&1 | tee diagnostics/04-android-sdk.log
-          java -version 2>&1 | tee -a diagnostics/environment.txt
-      - uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Vérifier les médias sans les remplacer
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        env:
-          STRICT: ${{ github.event_name == 'workflow_dispatch' && inputs.require_all_media }}
-        run: |
-          if ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
-          ARGS=(--probe)
-          if [ "$STRICT" = "true" ]; then ARGS+=(--strict); fi
-          node scripts/prepare-media.mjs "${ARGS[@]}" 2>&1 | tee diagnostics/05-media.log
-      - name: Valider TypeScript et les règles métier
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          npx --no-install tsc --noEmit 2>&1 | tee diagnostics/06-typescript.log
-          npx --no-install tsx scripts/test-core.ts 2>&1 | tee diagnostics/07-core-tests.log
-      - name: Vérifier le bundle Android avant Gradle
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          npx --no-install expo config --type public --json > diagnostics/expo-config.json
-          npx --no-install expo export --platform android --output-dir bundle-check 2>&1 | tee diagnostics/08-bundle.log
-      - name: Générer le projet natif sans réinstaller les dépendances
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          npx --no-install expo prebuild --platform android --clean --no-install 2>&1 | tee diagnostics/09-prebuild.log
-          chmod +x android/gradlew
-          cp android/gradle/wrapper/gradle-wrapper.properties diagnostics/gradle-wrapper.properties
-      - name: Préparer la signature de production
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          for variable in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!variable}" ]; then echo "::error::Secret de signature absent : $variable"; exit 1; fi
-          done
-          umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/menchara-release.jks"
-          node scripts/configure-release.mjs
-      - name: Compiler un APK autonome avec JavaScript intégré
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        env:
-          MENCHARA_STORE_FILE: ${{ runner.temp }}/menchara-release.jks
-          MENCHARA_STORE_PASSWORD: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEYSTORE_PASSWORD) || '' }}
-          MENCHARA_KEY_ALIAS: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEY_ALIAS) || '' }}
-          MENCHARA_KEY_PASSWORD: ${{ (github.event_name == 'workflow_dispatch' && inputs.signed_release && secrets.ANDROID_KEY_PASSWORD) || '' }}
-        run: |
-          android/gradlew -p android testReleaseUnitTest assembleRelease --no-daemon --stacktrace --console=plain --max-workers=2 \
-            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a \
-            '-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m' 2>&1 | tee diagnostics/10-gradle.log
-      - name: Vérifier le bundle, la signature et le contenu de l’APK
-        working-directory: ${{ runner.temp }}/menchara-android-build
-        run: |
-          NAME=MenChara-test.apk
-          if [ "$SIGNED_RELEASE" = "true" ]; then NAME=MenChara-release.apk; fi
-          node scripts/verify-apk.mjs android/app/build/outputs/apk/release/app-release.apk "$NAME" 2>&1 | tee diagnostics/11-apk-verification.log
-      - name: Publier uniquement un APK vérifié
-        uses: actions/upload-artifact@v4
-        with:
-          name: MenChara-apk-${{ github.run_number }}
-          path: ${{ runner.temp }}/menchara-android-build/artifacts/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Publier les diagnostics et le verrou même en cas d’échec
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: MenChara-diagnostics-${{ github.run_number }}
-          path: |
-            ${{ runner.temp }}/menchara-build-setup.log
-            ${{ runner.temp }}/menchara-android-build/diagnostics/
-            ${{ runner.temp }}/menchara-android-build/android/app/build/reports/tests/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Résumé de la compilation
-        if: always()
-        working-directory: ${{ github.workspace }}
-        env:
-          BUILD_STATUS: ${{ job.status }}
-        run: |
-          {
-            echo '## MenChara — compilation Android isolée'
-            echo "- Commit : $GITHUB_SHA"
-            echo "- Résultat : $BUILD_STATUS"
-            echo '- APK publié seulement après vérification du bundle et de la signature.'
-            echo '- Par défaut : signature de test et médias partiels autorisés ; ce n’est pas une livraison complète.'
-            echo '- Les logs numérotés et le verrou npm sont dans MenChara-diagnostics.'
-            echo '- Pour figer les transitives, versionner android-dependencies.lock.json sous build/.'
-            echo '- Une réussite CI ne remplace pas un essai sur téléphone.'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Supprimer la clé temporaire
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: rm -f "$RUNNER_TEMP/menchara-release.jks"
+{
+  "name": "menchara-android",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "engines": {
+    "node": ">=22 <23",
+    "npm": "10.9.2"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "5.0.5",
+    "@expo/vector-icons": "14.1.0",
+    "@react-native-async-storage/async-storage": "2.1.2",
+    "expo": "53.0.27",
+    "expo-av": "15.1.7",
+    "expo-build-properties": "0.14.8",
+    "expo-constants": "17.1.8",
+    "expo-font": "13.3.2",
+    "expo-image": "2.4.1",
+    "expo-linear-gradient": "14.1.5",
+    "expo-linking": "7.1.7",
+    "expo-notifications": "0.31.5",
+    "expo-router": "5.1.11",
+    "expo-splash-screen": "0.30.10",
+    "expo-status-bar": "2.2.3",
+    "expo-system-ui": "5.0.11",
+    "expo-video": "2.2.2",
+    "expo-web-browser": "14.2.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "react-native": "0.79.6",
+    "react-native-gesture-handler": "2.24.0",
+    "react-native-reanimated": "3.17.5",
+    "react-native-safe-area-context": "5.4.0",
+    "react-native-screens": "4.11.1",
+    "react-native-web": "0.20.0"
+  },
+  "devDependencies": {
+    "@babel/core": "7.26.0",
+    "@types/node": "22.15.30",
+    "@types/react": "19.0.10",
+    "babel-preset-expo": "13.0.0",
+    "tsx": "4.20.5",
+    "typescript": "5.8.3"
+  }
+}
