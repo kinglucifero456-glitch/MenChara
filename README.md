@@ -28,6 +28,8 @@ Le stockage n’est pas chiffré par l’app. Android `allowBackup:false` désac
 Prérequis : Node 22, JDK 17, Android Studio avec SDK Android, environnement Expo compatible avec le SDK du package existant.
 
 ```sh
+# Retirer de la copie locale cette dépendance inutilisée, incompatible avec React 19.
+npm pkg delete dependencies.react-native-dynamic devDependencies.react-native-dynamic
 npm install
 npx expo install @react-native-async-storage/async-storage expo-notifications expo-video expo-av expo-image expo-linear-gradient
 node scripts/prepare-media.mjs
@@ -83,6 +85,20 @@ Le workflow utilise désormais `android-actions/setup-android@v4` avec `packages
 4. Vérifie que **Setup Android SDK** réussit. Si une autre étape échoue, ouvre cette étape et conserve sa première erreur avec les lignes autour ; les avertissements du résumé ne suffisent pas à diagnostiquer un nouvel échec.
 
 Cette correction cible les erreurs SDK montrées dans les captures. Aucune nouvelle exécution GitHub ni compilation APK n’a pu être effectuée depuis cet environnement d’édition ; la réussite complète reste à vérifier dans les nouveaux logs.
+
+### Correction de l’échec npm « ERESOLVE »
+
+La nouvelle capture montre que **Setup Android SDK réussit**. Le nouvel arrêt se produit dans **Installer les dépendances**, avant les médias, TypeScript et Gradle :
+
+- Le projet utilise `react@19.0.0`.
+- `react-native-dynamic@1.0.0`, présent dans les dépendances du template, déclare `peer react@^16.11.0`.
+- npm refuse cette combinaison. Aucun import de `react-native-dynamic` n’a été trouvé dans le code de l’application.
+
+Le workflow retire maintenant cette dépendance inutilisée de sa **copie de travail sur le runner**, avec `npm pkg delete`, avant `npm install`. Le manifeste du dépôt reste inchangé par cette étape ; npm actualise les dépendances et le verrou dans la copie de compilation. React n’est pas rétrogradé et aucun `--force` ou `--legacy-peer-deps` ne masque les conflits. Le même nettoyage est inclus dans les commandes d’installation locale ci-dessus.
+
+Synchronise le workflow vers GitHub, vérifie la ligne `npm pkg delete dependencies.react-native-dynamic devDependencies.react-native-dynamic` sur **main**, puis démarre une nouvelle exécution via **Run workflow**, pas **Re-run jobs**. Si des médias manquent, décoche l’exigence des médias uniquement pour un APK de test partiel.
+
+Cette modification cible le conflit précis montré dans la capture. L’installation et la compilation n’ont pas pu être exécutées depuis cet éditeur ; leurs résultats restent à vérifier dans les nouveaux logs Actions. Si une autre étape échoue, transmettre son erreur détaillée.
 
 ### Release signée
 

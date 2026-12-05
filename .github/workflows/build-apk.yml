@@ -42,6 +42,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Installer les dépendances
         run: |
+          # Dépendance du template non utilisée par MenChara : exige React 16.
+          # Nettoyage uniquement dans la copie du runner, sans modifier le dépôt.
+          # Conserver React 19 et la résolution npm normale (sans --force).
+          npm pkg delete dependencies.react-native-dynamic devDependencies.react-native-dynamic
           npm install
           npx expo install @react-native-async-storage/async-storage expo-notifications expo-video expo-av expo-image expo-linear-gradient
       - name: Vérifier les médias originaux
